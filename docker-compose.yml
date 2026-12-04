@@ -1,0 +1,17 @@
+services:
+  ua-alerts:
+    build: .
+    image: ghcr.io/shaposhnikoff/ua-alerts-raid:latest
+    container_name: ua-alerts
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ua-alerts-data:/app/data   # SQLite DB + Telegram session
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  ua-alerts-data:

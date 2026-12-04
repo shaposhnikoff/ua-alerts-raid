@@ -1,0 +1,120 @@
+# Home Assistant package: air-raid alerts from self-hosted ua-alerts-raid (same API as tryvoha.online)
+# Replace ua-alerts.lan:8080 with your host. The API is tryvoha-compatible, so https://tryvoha.online works too.
+# Not an official warning system — use as a secondary signal only.
+#
+# Install: put into /config/packages/ua_alerts.yaml and enable packages in configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Slugs: kyiv = Kyiv city, kyivska = Kyiv oblast; full list: curl -s http://ua-alerts.lan:8080/api/v1/regions | jq
+
+rest:
+  # --- Kyiv city: current state ---
+  - resource: http://ua-alerts.lan:8080/api/v1/alerts/kyiv
+    scan_interval: 60
+    timeout: 15
+    binary_sensor:
+      - name: "Tryvoha Kyiv"
+        unique_id: tryvoha_kyiv_active
+        device_class: safety          # on = unsafe (alert active)
+        value_template: "{{ value_json.active | default(false) }}"
+    sensor:
+      - name: "Tryvoha Kyiv level"
+        unique_id: tryvoha_kyiv_level
+        icon: mdi:alarm-light
+        # yellow = drone threat, red = missile threat / regular air-raid alert
+        value_template: "{{ value_json.level if value_json.active else 'none' }}"
+        json_attributes:
+          - name_uk
+          - started_at
+          - active_anywhere
+          - districts_active
+
+  # --- Kyivska oblast: alert anywhere in the oblast (any district) ---
+  - resource: http://ua-alerts.lan:8080/api/v1/alerts/kyivska
+    scan_interval: 60
+    timeout: 15
+    binary_sensor:
+      - name: "Tryvoha Kyivska oblast anywhere"
+        unique_id: tryvoha_kyivska_anywhere
+        device_class: safety
+        value_template: "{{ value_json.active_anywhere | default(false) }}"
+    sensor:
+      - name: "Tryvoha Kyivska districts active"
+        unique_id: tryvoha_kyivska_districts_active
+        icon: mdi:map-marker-alert
+        unit_of_measurement: "districts"
+        value_template: "{{ value_json.districts_active | default([]) | count }}"
+        json_attributes:
+          - districts_active
+
+  # --- Kyiv city: 24h statistics (slow-changing, poll every 10 min) ---
+  - resource: http://ua-alerts.lan:8080/api/v1/stats/kyiv?period=24h
+    scan_interval: 600
+    timeout: 20
+    sensor:
+      - name: "Tryvoha Kyiv alerts 24h"
+        unique_id: tryvoha_kyiv_alerts_24h
+        icon: mdi:counter
+        state_class: measurement
+        value_template: "{{ value_json.alerts.count | default(0) }}"
+        json_attributes_path: "$.alerts"
+        json_attributes:
+          - minutes_total
+          - minutes_avg
+          - minutes_max
+          - recent
+      - name: "Tryvoha Kyiv minutes under alert 24h"
+        unique_id: tryvoha_kyiv_minutes_24h
+        icon: mdi:timer-alert
+        unit_of_measurement: "min"
+        state_class: measurement
+        value_template: "{{ value_json.alerts.minutes_total | default(0) }}"
+      - name: "Tryvoha Kyiv drone threats 24h"
+        unique_id: tryvoha_kyiv_drones_24h
+        icon: mdi:quadcopter
+        state_class: measurement
+        # threats keys: d = strike drones, rd = recon drones, m = missiles/KABs, a = threat warning, u = other
+        value_template: "{{ value_json.threats.d | default(0) }}"
+      - name: "Tryvoha Kyiv missile threats 24h"
+        unique_id: tryvoha_kyiv_missiles_24h
+        icon: mdi:rocket-launch
+        state_class: measurement
+        value_template: "{{ value_json.threats.m | default(0) }}"
+
+template:
+  - sensor:
+      # Current alert duration in minutes (0 when no alert)
+      - name: "Tryvoha Kyiv duration"
+        unique_id: tryvoha_kyiv_duration
+        unit_of_measurement: "min"
+        icon: mdi:timer-sand
+        state: >
+          {% set s = state_attr('sensor.tryvoha_kyiv_level', 'started_at') %}
+          {% if is_state('binary_sensor.tryvoha_kyiv', 'on') and s %}
+            {{ ((now() - as_datetime(s)).total_seconds() // 60) | int }}
+          {% else %}0{% endif %}
+
+automation:
+  - id: tryvoha_kyiv_notify
+    alias: "Tryvoha: Kyiv alert start/end"
+    mode: queued
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.tryvoha_kyiv
+        from: ["off", "on"]
+        to: ["on", "off"]
+    action:
+      - variables:
+          level: "{{ states('sensor.tryvoha_kyiv_level') }}"
+          kind: >
+            {{ {'yellow': 'дронова загроза', 'red': 'ракетна загроза / повітряна тривога'}.get(level, 'тривога') }}
+      # Replace notify.notify with your Telegram notifier (e.g. notify.telegram_home)
+      - action: notify.notify
+        data:
+          message: >
+            {% if trigger.to_state.state == 'on' %}
+            🔴 Київ: {{ kind }} (ua-alerts)
+            {% else %}
+            🟢 Київ: відбій, тривога тривала {{ ((as_timestamp(now()) - as_timestamp(trigger.from_state.last_changed)) // 60) | int }} хв
+            {% endif %}

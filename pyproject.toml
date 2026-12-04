@@ -1,0 +1,35 @@
+[project]
+name = "ua-alerts-raid"
+version = "1.0.0"
+description = "Self-hosted air-raid alerts + aerial threats collector and API (tryvoha.online-compatible)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "aiosqlite>=0.20",
+    "httpx>=0.27",
+    "pydantic-settings>=2.2",
+    "telethon>=1.36",
+    "beautifulsoup4>=4.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
+
+[project.scripts]
+ua-alerts = "ua_alerts.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ua_alerts*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
